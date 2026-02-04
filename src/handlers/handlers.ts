@@ -11,7 +11,7 @@ import User from "../models/User";
 import Poem from "../models/Poem";
 import Comment from "../models/Comment";
 import { startSession } from "mongoose";
-import { compareSync, hashSync } from "bcryptjs";
+import { compare, hash } from "bcryptjs";
 import {
   IUserDocument,
   IPoemDocument,
@@ -23,23 +23,28 @@ import {
   CommentArgs,
   IdArgs,
 } from "../types";
-type CachedPoem = {
-  id: string;
-  title: string;
-  content: string;
-  date: string;
-  user: string;
+
+const DEFAULT_SALT_ROUNDS = 12;
+
+const getSaltRounds = () => {
+  const parsed = Number.parseInt(process.env.BCRYPT_SALT_ROUNDS ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_SALT_ROUNDS;
 };
 
-let cachedRandomPoem: CachedPoem | null = null;
-let cachedTime: number | null = null;
+const parseDateOrThrow = (value: string, label: string) => {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`${label} must be a valid date.`);
+  }
+  return parsed;
+};
 
 const RootQuery = new GraphQLObjectType({
   name: "RootQuery",
   fields: {
     //get all users
     users: {
-      type: GraphQLList(UserType),
+      type: new GraphQLList(UserType),
       async resolve() {
         return await User.find();
       },
@@ -54,14 +59,14 @@ const RootQuery = new GraphQLObjectType({
     },
     //get all poems
     poems: {
-      type: GraphQLList(PoemType),
+      type: new GraphQLList(PoemType),
       async resolve() {
         return await Poem.find();
       },
     },
     //get all comments
     comments: {
-      type: GraphQLList(CommentType),
+      type: new GraphQLList(CommentType),
       async resolve() {
         return await Comment.find();
       },
@@ -69,11 +74,12 @@ const RootQuery = new GraphQLObjectType({
     randomPoem: {
       type: PoemType,
       async resolve() {
-        // Implement logic to fetch a random poem
-        const randomPoem = await Poem.aggregate([{ $sample: { size: 1 } }]);
-
-        // Return the randomly selected poem or null if no poem is found
-        return randomPoem.length > 0 ? randomPoem[0] : null;
+        const count = await Poem.countDocuments();
+        if (count === 0) {
+          return null;
+        }
+        const randomOffset = Math.floor(Math.random() * count);
+        return await Poem.findOne().skip(randomOffset);
       },
     },
   },
@@ -99,10 +105,18 @@ const mutations = new GraphQLObjectType({
           if (existingUser) {
             throw new Error("User with this email already exists!");
           }
-          const encryptedPass = hashSync(password);
+          const encryptedPass = await hash(password, getSaltRounds());
           const user = new User({ name, email, password: encryptedPass });
           return await user.save();
         } catch (err) {
+          if (
+            err &&
+            typeof err === "object" &&
+            "code" in err &&
+            (err as { code?: number }).code === 11000
+          ) {
+            throw new Error("User with this email already exists!");
+          }
           throw new Error("User signup failed. Please try again later.");
         }
       },
@@ -120,17 +134,21 @@ const mutations = new GraphQLObjectType({
         { email, password }: SigninArgs
       ): Promise<IUserDocument> {
         try {
-          const existingUser = await User.findOne({ email });
-          if (!existingUser) {
+          const existingUser = await User.findOne({ email }).select("+password");
+          if (!existingUser || !existingUser.password) {
             throw new Error(
               "Error! There is no registered user with this email account."
             );
           }
-          const decryptedPass = compareSync(password, existingUser.password);
-          if (!decryptedPass) {
+          const passwordMatches = await compare(password, existingUser.password);
+          if (!passwordMatches) {
             throw new Error("Incorrect password");
           }
-          return existingUser;
+          const safeUser = await User.findById(existingUser._id);
+          if (!safeUser) {
+            throw new Error("User not found.");
+          }
+          return safeUser;
         } catch (err) {
           throw new Error(
             err instanceof Error ? err.message : "Authentication failed"
@@ -145,55 +163,54 @@ const mutations = new GraphQLObjectType({
         id: { type: GraphQLNonNull(GraphQLID) },
       },
       async resolve(parent, { id }) {
-        let existingUser;
         const session = await startSession();
         try {
-          session.startTransaction({ session });
-          existingUser = await User.findById(id).populate([
-            "poems",
-            "comments",
-          ]);
-
+          session.startTransaction();
+          const existingUser = await User.findById(id).session(session);
           if (!existingUser) {
             throw new Error("User not found.");
           }
 
-          const userPoems = existingUser.poems;
-          const userComments = existingUser.comments;
+          const poemIds = existingUser.poems ?? [];
+          const commentDocs = await Comment.find(
+            {
+              $or: [{ user: existingUser._id }, { poem: { $in: poemIds } }],
+            },
+            "_id"
+          ).session(session);
+          const commentIds = commentDocs.map((comment) => comment._id);
 
-          await Comment.deleteMany({
-            _id: { $in: userComments.map((comment) => comment._id) },
-          });
-
-          await Poem.deleteMany({
-            _id: { $in: userPoems.map((poem) => poem._id) },
-          });
-
-          for (const poem of userPoems) {
-            const poemOwner = await User.findById(poem.user);
-            if (poemOwner) {
-              poemOwner.poems.pull(poem);
-              await poemOwner.save({ session });
-            }
+          if (commentIds.length > 0) {
+            await User.updateMany(
+              { comments: { $in: commentIds } },
+              { $pull: { comments: { $in: commentIds } } },
+              { session }
+            );
+            await Poem.updateMany(
+              { comments: { $in: commentIds } },
+              { $pull: { comments: { $in: commentIds } } },
+              { session }
+            );
+            await Comment.deleteMany(
+              { _id: { $in: commentIds } },
+              { session }
+            );
           }
 
-          for (const comment of userComments) {
-            const commentOwner = await User.findById(comment.user);
-            const commentPoem = await Poem.findById(comment.poem);
-
-            if (commentOwner && commentPoem) {
-              commentOwner.comments.pull(comment);
-              commentPoem.comments.pull(comment);
-
-              await commentOwner.save({ session });
-              await commentPoem.save({ session });
-            }
+          if (poemIds.length > 0) {
+            await Poem.deleteMany({ _id: { $in: poemIds } }, { session });
           }
-          return await existingUser.deleteOne();
-        } catch (err) {
-          throw new Error(err);
-        } finally {
+
+          await existingUser.deleteOne({ session });
           await session.commitTransaction();
+          return existingUser;
+        } catch (err) {
+          await session.abortTransaction();
+          throw new Error(
+            err instanceof Error ? err.message : "Failed to delete user"
+          );
+        } finally {
+          await session.endSession();
         }
       },
     },
@@ -213,16 +230,22 @@ const mutations = new GraphQLObjectType({
       ): Promise<IPoemDocument> {
         const session = await startSession();
         try {
-          session.startTransaction({ session });
-          const poem = new Poem({ title, content, date, user });
-          const existingUser = await User.findById(user);
+          session.startTransaction();
+          const parsedDate = parseDateOrThrow(date, "date");
+          const existingUser = await User.findById(user).session(session);
           if (!existingUser) {
             throw new Error("User not found!");
           }
+          const poem = new Poem({
+            title,
+            content,
+            date: parsedDate,
+            user: existingUser._id,
+          });
           existingUser.poems.push(poem._id);
           await existingUser.save({ session });
 
-          const savedPoem = await poem.save();
+          const savedPoem = await poem.save({ session });
           await session.commitTransaction();
           return savedPoem;
         } catch (err) {
@@ -273,22 +296,38 @@ const mutations = new GraphQLObjectType({
       async resolve(parent: any, { id }: IdArgs): Promise<IPoemDocument> {
         const session = await startSession();
         try {
-          session.startTransaction({ session });
-          const existingPoem = await Poem.findById(id).populate("user");
+          session.startTransaction();
+          const existingPoem = await Poem.findById(id).session(session);
           if (!existingPoem) {
             throw new Error("Poem not found.");
           }
 
-          const existingUser = await User.findById(existingPoem.user);
-          if (existingUser) {
-            existingUser.poems = existingUser.poems.filter(
-              (poemId) => poemId.toString() !== id
+          const commentDocs = await Comment.find(
+            { poem: existingPoem._id },
+            "_id"
+          ).session(session);
+          const commentIds = commentDocs.map((comment) => comment._id);
+
+          if (commentIds.length > 0) {
+            await User.updateMany(
+              { comments: { $in: commentIds } },
+              { $pull: { comments: { $in: commentIds } } },
+              { session }
             );
-            await existingUser.save({ session });
+            await Comment.deleteMany(
+              { _id: { $in: commentIds } },
+              { session }
+            );
           }
 
+          await User.updateOne(
+            { _id: existingPoem.user },
+            { $pull: { poems: existingPoem._id } },
+            { session }
+          );
+          await existingPoem.deleteOne({ session });
           await session.commitTransaction();
-          return await Poem.findByIdAndDelete(id);
+          return existingPoem;
         } catch (err) {
           await session.abortTransaction();
           throw new Error(
@@ -314,9 +353,10 @@ const mutations = new GraphQLObjectType({
       ): Promise<ICommentDocument> {
         const session = await startSession();
         try {
-          session.startTransaction({ session });
-          const existingUser = await User.findById(user);
-          const existingPoem = await Poem.findById(poem);
+          session.startTransaction();
+          const parsedDate = parseDateOrThrow(date, "date");
+          const existingUser = await User.findById(user).session(session);
+          const existingPoem = await Poem.findById(poem).session(session);
           if (!existingPoem || !existingUser) {
             throw new Error("User or poem does not exist!");
           }
@@ -324,7 +364,7 @@ const mutations = new GraphQLObjectType({
             poem,
             user,
             text,
-            date,
+            date: parsedDate,
           });
           existingUser.comments.push(comment._id);
           existingPoem.comments.push(comment._id);
@@ -352,31 +392,26 @@ const mutations = new GraphQLObjectType({
       async resolve(parent: any, { id }: IdArgs): Promise<ICommentDocument> {
         const session = await startSession();
         try {
-          session.startTransaction({ session });
-          const comment = await Comment.findById(id);
+          session.startTransaction();
+          const comment = await Comment.findById(id).session(session);
           if (!comment) {
             throw new Error("Comment not found!");
           }
 
-          const existingUser = await User.findById(comment.user);
-          const existingPoem = await Poem.findById(comment.poem);
+          await User.updateOne(
+            { _id: comment.user },
+            { $pull: { comments: comment._id } },
+            { session }
+          );
+          await Poem.updateOne(
+            { _id: comment.poem },
+            { $pull: { comments: comment._id } },
+            { session }
+          );
 
-          if (existingUser) {
-            existingUser.comments = existingUser.comments.filter(
-              (commentId) => commentId.toString() !== id
-            );
-            await existingUser.save({ session });
-          }
-
-          if (existingPoem) {
-            existingPoem.comments = existingPoem.comments.filter(
-              (commentId) => commentId.toString() !== id
-            );
-            await existingPoem.save({ session });
-          }
-
+          await comment.deleteOne({ session });
           await session.commitTransaction();
-          return await Comment.findByIdAndDelete(id);
+          return comment;
         } catch (err) {
           await session.abortTransaction();
           throw new Error(

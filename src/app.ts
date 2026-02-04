@@ -9,15 +9,36 @@ import cors from "cors";
 config();
 
 const app = express();
+const isProd = process.env.NODE_ENV === "production";
+const portValue = Number.parseInt(process.env.PORT ?? "", 10);
+const port = Number.isFinite(portValue) && portValue > 0 ? portValue : 4000;
 
-app.use(cors());
+const allowedOrigins = (process.env.CORS_ORIGIN ?? "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
-app.use("/graphql", graphqlHTTP({ schema: schema, graphiql: true }));
+app.use(
+  cors({
+    origin: isProd ? (allowedOrigins.length ? allowedOrigins : false) : true,
+  })
+);
+
+app.use(
+  "/graphql",
+  graphqlHTTP({
+    schema: schema,
+    graphiql: !isProd,
+  })
+);
 
 connectToDatabase()
   .then(() => {
-    app.listen(process.env.PORT, () =>
-      console.log(`Server started on port ${process.env.PORT}!`)
+    app.listen(port, () =>
+      console.log(`Server started on port ${port}!`)
     );
   })
-  .catch((err) => console.log(err));
+  .catch((err) => {
+    console.error("Failed to connect to database.", err);
+    process.exit(1);
+  });
