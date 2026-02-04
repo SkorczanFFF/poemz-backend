@@ -88,7 +88,9 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
-  await mongoose.connection.db.dropDatabase();
+  if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+    await mongoose.connection.db.dropDatabase();
+  }
 });
 
 afterAll(async () => {
