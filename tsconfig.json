@@ -9,6 +9,7 @@
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "strict": true,
+    "isolatedModules": true,
     "forceConsistentCasingInFileNames": true
   },
   "include": ["src/**/*"],

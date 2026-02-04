@@ -14,8 +14,15 @@ const poemSchema = new Schema<IPoemDocument>({
     type: Date,
     required: true,
   },
-  user: { type: Schema.Types.ObjectId, ref: "User" },
-  comments: [{ type: Schema.Types.ObjectId, ref: "Comment" }],
+  user: {
+    type: Schema.Types.ObjectId,
+    ref: "User",
+    required: true,
+  },
+  comments: {
+    type: [{ type: Schema.Types.ObjectId, ref: "Comment" }],
+    default: [],
+  },
 });
 
 export default model<IPoemDocument>("Poem", poemSchema);

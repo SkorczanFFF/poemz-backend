@@ -2,7 +2,6 @@ import bcrypt from "bcryptjs";
 import User from "../models/User";
 import Poem from "../models/Poem";
 import Comment from "../models/Comment";
-import mongoose from "mongoose";
 
 const seedData = async () => {
   try {

@@ -13,10 +13,12 @@ const commentSchema = new Schema<ICommentDocument>({
   poem: {
     type: Schema.Types.ObjectId,
     ref: "Poem",
+    required: true,
   },
   user: {
     type: Schema.Types.ObjectId,
     ref: "User",
+    required: true,
   },
 });
 

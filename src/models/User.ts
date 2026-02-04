@@ -15,9 +15,16 @@ const userSchema = new Schema<IUserDocument>({
     type: String,
     required: true,
     minLength: 6,
+    select: false,
   },
-  poems: [{ type: Schema.Types.ObjectId, ref: "Poem" }],
-  comments: [{ type: Schema.Types.ObjectId, ref: "Comment" }],
+  poems: {
+    type: [{ type: Schema.Types.ObjectId, ref: "Poem" }],
+    default: [],
+  },
+  comments: {
+    type: [{ type: Schema.Types.ObjectId, ref: "Comment" }],
+    default: [],
+  },
 });
 
 export default model<IUserDocument>("User", userSchema);

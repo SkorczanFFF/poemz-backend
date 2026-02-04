@@ -21,18 +21,14 @@ A GraphQL-powered backend service for the Poemz application built with Node.js, 
 ### API Features
 
 - GraphQL API with queries and mutations
-- Real-time data updates
-- Efficient data loading with MongoDB
-- Error handling and validation
-- GraphQL Playground interface (GraphiQL)
+- GraphiQL enabled in non-production environments
+- Basic error handling for common failure cases
 
 ### Database Features
 
-- MongoDB Atlas integration
-- Mongoose ODM for data modeling
+- MongoDB Atlas integration via Mongoose
 - Relationship handling between Users, Poems, and Comments
-- Data validation and schema enforcement
-- Transaction support for data integrity
+- Transactional writes for multi-document operations (requires replica set)
 
 ### Development Features
 
@@ -54,8 +50,6 @@ src/
 │   └── schema.ts       # GraphQL object types (UserType, PoemType, CommentType)
 ├── handlers/           # GraphQL schema and resolvers
 │   └── handlers.ts     # Complete GraphQL schema with queries and mutations
-├── resolvers/          # Incomplete resolver implementation (legacy)
-│   └── resolvers.ts    # Partial query resolvers (not currently used)
 ├── types/              # TypeScript type definitions
 │   └── index.ts        # Interface definitions for models and resolvers
 ├── utils/              # Utility functions
@@ -76,7 +70,6 @@ type User {
   id: ID!
   name: String!
   email: String!
-  password: String!
   poems: [Poem!]!
   comments: [Comment!]!
 }
@@ -148,13 +141,29 @@ type Mutation {
 npm install
 ```
 
-3. Create a `.env` file with:
+3. Create a `.env` file with either a full connection string or the
+   individual MongoDB parts:
+
+```
+MONGODB_URI=mongodb+srv://user:pass@cluster.mongodb.net/?retryWrites=true&w=majority
+PORT=4000
+```
+
+Or:
 
 ```
 MONGODB_USER=your_mongodb_username
 MONGODB_PASSWORD=your_mongodb_password
 MONGODB_DATABASE=your_database_name
 PORT=4000
+```
+
+Optional:
+
+```
+NODE_ENV=development
+CORS_ORIGIN=http://localhost:3000
+BCRYPT_SALT_ROUNDS=12
 ```
 
 ### Database Setup
@@ -179,7 +188,8 @@ Run the development server with hot reload:
 npm run dev
 ```
 
-The server will start on `http://localhost:4000` with GraphQL Playground available at `http://localhost:4000/graphql`.
+The server will start on `http://localhost:4000`. GraphiQL is enabled when
+`NODE_ENV` is not set to `production`.
 
 ### Production
 
@@ -195,12 +205,20 @@ Start the production server:
 npm start
 ```
 
+### Testing
+
+Run the test suite (uses an in-memory MongoDB replica set):
+
+```bash
+npm test
+```
+
 ## Available Scripts
 
 - `npm run dev` - Start development server with TypeScript watch mode and nodemon
 - `npm run build` - Compile TypeScript to JavaScript in `dist/` directory
 - `npm start` - Start production server from compiled JavaScript
-- `npm test` - Run tests (placeholder - to be implemented)
+- `npm test` - Run Jest test suite (uses in-memory MongoDB)
 - `npm run seed` - Populate database with sample data using ts-node
 
 ## Implementation Status
@@ -211,10 +229,11 @@ npm start
 - User registration and authentication (basic)
 - CRUD operations for poems and comments
 - MongoDB integration with Mongoose
-- Database relationships and referential integrity
-- Transaction support for data consistency
+- Database relationships and referential integrity cleanup
+- Transactional multi-document writes
 - TypeScript implementation
 - Database seeding functionality
+- Jest tests for core GraphQL flows
 
 ### 🚧 In Progress / TODO
 
@@ -222,16 +241,14 @@ npm start
 - Input validation and sanitization
 - Rate limiting
 - Error handling improvements
-- Unit and integration tests
 - API documentation with GraphQL schema introspection
 - Docker containerization
 
 ### 📝 Notes
 
 - Authentication is basic (password hashing only) - JWT implementation pending
-- Some resolver logic is split between `handlers.ts` (main implementation) and `resolvers.ts` (incomplete)
-- Environment variables use MongoDB Atlas connection format
-- CORS is enabled for all origins (adjust for production)
+- Environment variables support full `MONGODB_URI` or Atlas component format
+- CORS is environment-aware (configure `CORS_ORIGIN` for production)
 
 ## Error Handling
 
@@ -248,9 +265,10 @@ The backend implements basic error handling:
 Current security measures:
 
 - Password hashing with bcryptjs
+- Password fields are not exposed via the GraphQL schema
 - Input existence validation
 - Transaction-based data integrity
-- CORS enabled
+- Environment-aware CORS configuration
 
 **Note**: JWT authentication, input sanitization, and rate limiting are planned but not yet implemented.
 
